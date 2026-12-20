@@ -3,7 +3,9 @@ import { decodeCsv, parseTripCsv, tripNameFromFile } from './csv';
 import { googleUrl, naverUrl } from './maps';
 import { downloadJson, readSharedTrip, shareUrl } from './share';
 import { useTrips } from './store';
-import { MEALS, uid, type Day, type Item, type Meal, type Trip, type Wish } from './types';
+import { localCurrencyOf, money, rateOf, summarize, toTwd } from './expenses';
+import { CURRENCIES, MEALS, uid, type Currency, type Day, type Expense, type Item, type Meal, type Trip, type Wish } from './types';
+import { fetchRateToTwd, useWeather, weatherIcon } from './weather';
 
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 const KNOWN_CITIES = ['首爾', '釜山', '濟州', '東京', '大阪', '京都', '福岡', '沖繩', '曼谷', '香港', '台北', '台南', '高雄'];
@@ -195,7 +197,7 @@ function NewTripSheet({ onClose, onCreate }: { onClose: () => void; onCreate: (t
 
 /* ---------------- Trip ---------------- */
 
-type Tab = 'plan' | 'wish';
+type Tab = 'plan' | 'wish' | 'money';
 
 function TripView({ trip, save, remove }: { trip: Trip; save: (t: Trip) => void; remove: () => void }) {
   const [tab, setTab] = useState<Tab>('plan');
@@ -205,6 +207,8 @@ function TripView({ trip, save, remove }: { trip: Trip; save: (t: Trip) => void;
   const [settings, setSettings] = useState(false);
   const [reorder, setReorder] = useState(false);
   const day = trip.days.find((d) => d.id === dayId) ?? trip.days[0];
+  const weather = useWeather(trip);
+  const w = day?.date ? weather[day.date] : undefined;
 
   const update = (fn: (t: Trip) => Trip) => save(fn(structuredClone(trip)));
 
@@ -247,6 +251,11 @@ function TripView({ trip, save, remove }: { trip: Trip; save: (t: Trip) => void;
               <button key={d.id} className={`day-chip ${d.id === day.id ? 'on' : ''}`} onClick={() => setDayId(d.id)}>
                 <b>{d.label}</b>
                 <span>{fmtDate(d.date)}</span>
+                {d.date && weather[d.date] && (
+                  <span className="wx">
+                    {weatherIcon(weather[d.date].code)} {weather[d.date].max}°
+                  </span>
+                )}
               </button>
             ))}
             <button
@@ -269,6 +278,15 @@ function TripView({ trip, save, remove }: { trip: Trip; save: (t: Trip) => void;
             </button>
           </nav>
           <main className="pad">
+            {w && (
+              <div className="weather">
+                <span className="wx-icon">{weatherIcon(w.code)}</span>
+                <span>
+                  {trip.destination} {w.min}° ~ {w.max}°C
+                  {w.rain != null && ` · 降雨機率 ${w.rain}%`}
+                </span>
+              </div>
+            )}
             {trip.lodging && <div className="lodging">住宿：{trip.lodging}</div>}
             <div className="list-head">
               <span className="muted">{day.items.length} 個行程</span>
@@ -328,12 +346,17 @@ function TripView({ trip, save, remove }: { trip: Trip; save: (t: Trip) => void;
         />
       )}
 
+      {tab === 'money' && <MoneyTab trip={trip} update={update} currentDayId={day?.id} />}
+
       <nav className="tabbar">
         <button className={tab === 'plan' ? 'on' : ''} onClick={() => setTab('plan')}>
           行程
         </button>
         <button className={tab === 'wish' ? 'on' : ''} onClick={() => setTab('wish')}>
-          口袋名單（{trip.wishes.length}）
+          口袋名單
+        </button>
+        <button className={tab === 'money' ? 'on' : ''} onClick={() => setTab('money')}>
+          記帳
         </button>
       </nav>
 
@@ -624,6 +647,318 @@ function SettingsSheet({ trip, onClose, save, remove }: { trip: Trip; onClose: (
       </button>
       <button className="btn danger block" onClick={() => confirm(`刪除整趟「${trip.name}」？這無法復原。`) && remove()}>
         刪除這趟旅程
+      </button>
+    </Sheet>
+  );
+}
+
+/* ---------------- Money ---------------- */
+
+const EXP_CATS = ['餐飲', '交通', '購物', '門票', '住宿', '其他'];
+
+function MoneyTab({ trip, update, currentDayId }: { trip: Trip; update: (fn: (t: Trip) => Trip) => void; currentDayId?: string }) {
+  const members = trip.members ?? [];
+  const expenses = trip.expenses ?? [];
+  const cur = localCurrencyOf(trip);
+  const rate = rateOf(trip);
+  const sum = useMemo(() => summarize(trip), [trip]);
+  const [editing, setEditing] = useState<Expense | 'new' | null>(null);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [rateOpen, setRateOpen] = useState(false);
+
+  // Refresh the exchange rate once a day when online.
+  useEffect(() => {
+    if (cur === 'TWD' || !navigator.onLine) return;
+    const k = `travel-app:rate:${cur}`;
+    const last = +(localStorage.getItem(k) || 0);
+    if (trip.rateToTwd && Date.now() - last < 864e5) return;
+    fetchRateToTwd(cur).then((r) => {
+      if (!r) return;
+      localStorage.setItem(k, String(Date.now()));
+      update((t) => ((t.rateToTwd = +r.toPrecision(4)), (t.localCurrency = cur), t));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cur]);
+
+  const byDay = trip.days
+    .map((d) => [d, expenses.filter((e) => e.dayId === d.id)] as const)
+    .concat([[{ id: '', label: '未指定日期', items: [] } as Day, expenses.filter((e) => !e.dayId || !trip.days.some((d) => d.id === e.dayId))]])
+    .filter(([, es]) => es.length)
+    .reverse();
+
+  return (
+    <main className="pad">
+      <div className="card summary">
+        <div className="muted small">總支出</div>
+        <div className="total">{money(Math.round(sum.totalTwd), 'TWD')}</div>
+        {cur !== 'TWD' && (
+          <button className="link small" onClick={() => setRateOpen(true)}>
+            ≈ {money(Math.round(sum.totalTwd / rate), cur)} · 匯率 1 {cur} = {rate} TWD（點此修改）
+          </button>
+        )}
+      </div>
+
+      <div className="list-head">
+        <span className="muted">成員 {members.length ? members.join('、') : '（還沒設定）'}</span>
+        <button className="link" onClick={() => setMembersOpen(true)}>
+          {members.length ? '編輯' : '新增成員'}
+        </button>
+      </div>
+
+      {sum.transfers.length > 0 && (
+        <div className="card settle">
+          <div className="muted small">結算（誰該給誰）</div>
+          {sum.transfers.map((t, i) => (
+            <div key={i} className="settle-row">
+              <b>{t.from}</b> 給 <b>{t.to}</b>
+              <span className="amt">{money(t.amount, 'TWD')}</span>
+            </div>
+          ))}
+          <details className="small">
+            <summary className="muted">每個人付了多少</summary>
+            {sum.people.map((p) => (
+              <div key={p.name} className="settle-row muted">
+                {p.name}：付 {money(Math.round(p.paid), 'TWD')}，應分攤 {money(Math.round(p.share), 'TWD')}
+              </div>
+            ))}
+          </details>
+        </div>
+      )}
+
+      <button className="btn primary block" onClick={() => setEditing('new')} disabled={!members.length}>
+        ＋ 記一筆
+      </button>
+      {!members.length && <p className="muted small center-text">先新增成員（例如：我、爸爸、媽媽），才能記錄誰付錢。</p>}
+
+      {byDay.map(([d, es]) => (
+        <section key={d.id}>
+          <h3 className="group">
+            {d.label} {fmtDate(d.date)}
+            <span className="muted"> · {money(Math.round(es.reduce((n, e) => n + toTwd(e, trip), 0)), 'TWD')}</span>
+          </h3>
+          <ul className="items">
+            {[...es].reverse().map((e) => (
+              <li key={e.id} className="item" onClick={() => setEditing(e)}>
+                <span className="tag">{e.category}</span>
+                <div className="item-body">
+                  <div className="item-title">{e.title}</div>
+                  <div className="item-note">
+                    {e.payer} 付 · {e.splitAmong.length && e.splitAmong.length < members.length ? `${e.splitAmong.join('、')} 分` : '大家分'}
+                  </div>
+                </div>
+                <div className="exp-amt">
+                  <b>{money(e.amount, e.currency)}</b>
+                  {e.currency !== 'TWD' && <span className="muted small">{money(Math.round(toTwd(e, trip)), 'TWD')}</span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+
+      {editing && (
+        <ExpenseSheet
+          trip={trip}
+          expense={editing === 'new' ? undefined : editing}
+          defaultDayId={trip.days.find((d) => d.date === todayIso())?.id ?? currentDayId}
+          onClose={() => setEditing(null)}
+          onSave={(e) =>
+            update((t) => {
+              const list = t.expenses ?? [];
+              const i = list.findIndex((x) => x.id === e.id);
+              if (i >= 0) list[i] = e;
+              else list.push(e);
+              t.expenses = list;
+              return t;
+            })
+          }
+          onDelete={(id) => update((t) => ((t.expenses = (t.expenses ?? []).filter((x) => x.id !== id)), t))}
+        />
+      )}
+      {membersOpen && (
+        <MembersSheet
+          members={members}
+          onClose={() => setMembersOpen(false)}
+          onSave={(ms) => update((t) => ((t.members = ms), t))}
+        />
+      )}
+      {rateOpen && (
+        <RateSheet
+          trip={trip}
+          onClose={() => setRateOpen(false)}
+          onSave={(c, r) => update((t) => ((t.localCurrency = c), (t.rateToTwd = r), t))}
+        />
+      )}
+    </main>
+  );
+}
+
+function ExpenseSheet(props: {
+  trip: Trip;
+  expense?: Expense;
+  defaultDayId?: string;
+  onClose: () => void;
+  onSave: (e: Expense) => void;
+  onDelete: (id: string) => void;
+}) {
+  const { trip, expense: e, onClose } = props;
+  const members = trip.members ?? [];
+  const cur = localCurrencyOf(trip);
+  const [title, setTitle] = useState(e?.title ?? '');
+  const [amount, setAmount] = useState(e ? String(e.amount) : '');
+  const [currency, setCurrency] = useState<Currency>(e?.currency ?? cur);
+  const [category, setCategory] = useState(e?.category ?? '餐飲');
+  const [payer, setPayer] = useState(e?.payer ?? members[0] ?? '');
+  const [among, setAmong] = useState<string[]>(e?.splitAmong.length ? e.splitAmong : members);
+  const [dayId, setDayId] = useState(e?.dayId ?? props.defaultDayId ?? '');
+  const n = parseFloat(amount.replace(/,/g, ''));
+  const valid = title.trim() && n > 0 && payer && among.length;
+
+  return (
+    <Sheet title={e ? '編輯支出' : '記一筆'} onClose={onClose}>
+      <label>
+        項目
+        <input value={title} onChange={(x) => setTitle(x.target.value)} placeholder="例：明洞餃子" autoFocus={!e} />
+      </label>
+      <div className="row2">
+        <label>
+          金額
+          <input inputMode="decimal" value={amount} onChange={(x) => setAmount(x.target.value)} placeholder="0" />
+        </label>
+        <label>
+          幣別
+          <select value={currency} onChange={(x) => setCurrency(x.target.value as Currency)}>
+            {[...new Set([cur, 'TWD' as Currency])].map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="row2">
+        <label>
+          分類
+          <select value={category} onChange={(x) => setCategory(x.target.value)}>
+            {EXP_CATS.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          誰付的
+          <select value={payer} onChange={(x) => setPayer(x.target.value)}>
+            {members.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label>
+        誰要分（預設大家平分）
+        <div className="checks">
+          {members.map((m) => (
+            <button
+              key={m}
+              type="button"
+              className={`chip ${among.includes(m) ? 'on' : ''}`}
+              onClick={() => setAmong(among.includes(m) ? among.filter((x) => x !== m) : [...among, m])}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+      </label>
+      <label>
+        哪一天
+        <select value={dayId} onChange={(x) => setDayId(x.target.value)}>
+          <option value="">未指定</option>
+          {trip.days.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.label} {fmtDate(d.date)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        className="btn primary block"
+        disabled={!valid}
+        onClick={() => {
+          props.onSave({
+            id: e?.id ?? uid(),
+            title: title.trim(),
+            amount: n,
+            currency,
+            category,
+            payer,
+            splitAmong: among.length === members.length ? [] : among,
+            dayId: dayId || undefined,
+            createdAt: e?.createdAt ?? Date.now(),
+          });
+          onClose();
+        }}
+      >
+        儲存
+      </button>
+      {e && (
+        <button className="btn danger block" onClick={() => confirm(`刪除「${e.title}」？`) && (props.onDelete(e.id), onClose())}>
+          刪除這筆
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
+function MembersSheet({ members, onClose, onSave }: { members: string[]; onClose: () => void; onSave: (m: string[]) => void }) {
+  const [text, setText] = useState(members.join('、'));
+  const list = [...new Set(text.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean))];
+  return (
+    <Sheet title="旅伴" onClose={onClose}>
+      <label>
+        名字（用頓號或空白分開）
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="例：我、爸爸、媽媽、小美" autoFocus />
+      </label>
+      <p className="muted small">已有支出的成員改名後，舊的支出會保留原本的名字。</p>
+      <button className="btn primary block" disabled={!list.length} onClick={() => (onSave(list), onClose())}>
+        儲存（{list.length} 人）
+      </button>
+    </Sheet>
+  );
+}
+
+function RateSheet({ trip, onClose, onSave }: { trip: Trip; onClose: () => void; onSave: (c: Currency, r: number) => void }) {
+  const [c, setC] = useState<Currency>(localCurrencyOf(trip));
+  const [r, setR] = useState(String(rateOf(trip)));
+  const [busy, setBusy] = useState(false);
+  return (
+    <Sheet title="當地幣別與匯率" onClose={onClose}>
+      <div className="row2">
+        <label>
+          當地幣別
+          <select value={c} onChange={(e) => setC(e.target.value as Currency)}>
+            {CURRENCIES.map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          1 {c} = ? TWD
+          <input inputMode="decimal" value={r} onChange={(e) => setR(e.target.value)} />
+        </label>
+      </div>
+      <button
+        className="btn block"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          const v = await fetchRateToTwd(c);
+          setBusy(false);
+          if (v) setR(String(+v.toPrecision(4)));
+          else alert('目前抓不到匯率（可能沒網路），請手動輸入。');
+        }}
+      >
+        {busy ? '抓取中…' : '抓最新匯率'}
+      </button>
+      <button className="btn primary block" disabled={!(parseFloat(r) > 0)} onClick={() => (onSave(c, parseFloat(r)), onClose())}>
+        儲存
       </button>
     </Sheet>
   );

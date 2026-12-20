@@ -23,6 +23,21 @@ export interface Wish {
   title: string;
 }
 
+export type Currency = 'KRW' | 'TWD' | 'JPY' | 'USD';
+export const CURRENCIES: Currency[] = ['KRW', 'TWD', 'JPY', 'USD'];
+
+export interface Expense {
+  id: string;
+  dayId?: string;
+  title: string;
+  amount: number;
+  currency: Currency;
+  category: string;
+  payer: string;
+  splitAmong: string[]; // member names; empty = everyone
+  createdAt: number;
+}
+
 export interface Trip {
   id: string;
   name: string;
@@ -30,6 +45,10 @@ export interface Trip {
   lodging?: string;
   days: Day[];
   wishes: Wish[];
+  members?: string[];
+  expenses?: Expense[];
+  localCurrency?: Currency; // currency spent on the trip
+  rateToTwd?: number; // 1 localCurrency = rateToTwd TWD
   updatedAt: number;
 }
 

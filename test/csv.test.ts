@@ -46,3 +46,20 @@ describe.runIf(existsSync(f))('seoul csv', () => {
     expect(trip.wishes.length).toBeGreaterThan(40);
   });
 });
+
+import { summarize } from '../src/expenses';
+describe('summarize', () => {
+  it('splits and settles', () => {
+    const s = summarize({
+      id: 't', name: '首爾', destination: '首爾', days: [], wishes: [], updatedAt: 0,
+      members: ['A', 'B', 'C'], rateToTwd: 0.02,
+      expenses: [
+        { id: '1', title: '烤肉', amount: 90000, currency: 'KRW', category: '餐飲', payer: 'A', splitAmong: [], createdAt: 0 },
+        { id: '2', title: '計程車', amount: 300, currency: 'TWD', category: '交通', payer: 'B', splitAmong: ['B', 'C'], createdAt: 0 },
+      ],
+    });
+    expect(s.totalTwd).toBe(2100);
+    // A paid 1800, share 600 -> +1200; B paid 300, share 750 -> -450; C share 750 -> -750
+    expect(s.transfers).toEqual([{ from: 'C', to: 'A', amount: 750 }, { from: 'B', to: 'A', amount: 450 }]);
+  });
+});
