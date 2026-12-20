@@ -143,3 +143,5 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 14px; font-size: 15px; cursor: pointer; }
 .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.tip { margin-top: 14px; line-height: 1.5; }

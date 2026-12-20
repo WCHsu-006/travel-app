@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { decodeCsv, parseTripCsv, tripNameFromFile } from './csv';
 import { googleUrl, naverUrl } from './maps';
-import { downloadJson, readSharedTrip, shareUrl } from './share';
+import { downloadJson, isShareHash, readSharedTrip, shareUrl } from './share';
 import { useTrips } from './store';
 import { localCurrencyOf, money, rateOf, summarize, toTwd } from './expenses';
 import { CURRENCIES, MEALS, uid, type Currency, type Day, type Expense, type Item, type Meal, type Trip, type Wish } from './types';
@@ -21,6 +21,10 @@ const todayIso = () => {
 };
 const guessDestination = (name: string) => KNOWN_CITIES.find((c) => name.includes(c)) ?? '';
 
+const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isStandalone = () =>
+  window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
+
 function useHash() {
   const [hash, setHash] = useState(location.hash);
   useEffect(() => {
@@ -37,9 +41,27 @@ const go = (h: string) => {
 export default function App() {
   const { trips, saveTrip, deleteTrip } = useTrips();
   const hash = useHash();
-  const shared = useMemo(() => readSharedTrip(hash), [hash]);
+  const [shared, setShared] = useState<Trip | null | 'bad'>(null);
+  useEffect(() => {
+    if (!isShareHash(hash)) return setShared(null);
+    readSharedTrip(hash).then((t) => setShared(t ?? 'bad'));
+  }, [hash]);
   const tripId = hash.match(/^#t\/(.+)$/)?.[1];
   const trip = trips.find((t) => t.id === tripId);
+
+  if (shared === 'bad') {
+    return (
+      <div className="page center">
+        <div className="card share-in">
+          <h2>連結無法讀取</h2>
+          <p className="small">這個分享連結不完整，可能在傳送時被截斷了。請對方改用「複製連結」重新傳一次，或傳備份檔。</p>
+          <button className="btn primary block" onClick={() => go('')}>
+            回到我的旅程
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (shared) {
     const existing = trips.find((t) => t.id === shared.id);
@@ -64,6 +86,11 @@ export default function App() {
           <button className="btn block" onClick={() => go('')}>
             取消
           </button>
+          {isIos() && !isStandalone() && (
+            <p className="muted small tip">
+              iPhone 小提醒：在 Safari 存的行程，和「加入主畫面」的 App 是分開保存的。如果你已經把 App 加到主畫面，請改成：複製這個連結 → 打開主畫面上的 App → 點「貼上分享連結」。
+            </p>
+          )}
         </div>
       </div>
     );
@@ -80,6 +107,7 @@ function Home({ trips, save }: { trips: Trip[]; save: (t: Trip) => void }) {
   const jsonRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [pasting, setPasting] = useState(false);
 
   async function onCsv(file?: File) {
     if (!file) return;
@@ -138,6 +166,9 @@ function Home({ trips, save }: { trips: Trip[]; save: (t: Trip) => void }) {
           <button className="btn block" onClick={() => setCreating(true)}>
             新增空白旅程
           </button>
+          <button className="btn block" onClick={() => setPasting(true)}>
+            貼上分享連結
+          </button>
           <button className="btn ghost block" onClick={() => jsonRef.current?.click()}>
             匯入備份檔（.json）
           </button>
@@ -145,8 +176,40 @@ function Home({ trips, save }: { trips: Trip[]; save: (t: Trip) => void }) {
         <input ref={csvRef} type="file" accept=".csv,text/csv" hidden onChange={(e) => onCsv(e.target.files?.[0])} />
         <input ref={jsonRef} type="file" accept=".json,application/json" hidden onChange={(e) => onJson(e.target.files?.[0])} />
       </main>
+      {pasting && <PasteSheet onClose={() => setPasting(false)} />}
       {creating && <NewTripSheet onClose={() => setCreating(false)} onCreate={(t) => (save(t), go(`t/${t.id}`))} />}
     </div>
+  );
+}
+
+function PasteSheet({ onClose }: { onClose: () => void }) {
+  const [text, setText] = useState('');
+  const [err, setErr] = useState('');
+  return (
+    <Sheet title="貼上分享連結" onClose={onClose}>
+      <label>
+        把收到的連結整段貼在這裡
+        <textarea rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder="https://…/travel-app/#z=…" autoFocus />
+      </label>
+      {navigator.clipboard?.readText && (
+        <button className="btn block" onClick={() => navigator.clipboard.readText().then(setText).catch(() => {})}>
+          從剪貼簿貼上
+        </button>
+      )}
+      {err && <p className="warn">{err}</p>}
+      <button
+        className="btn primary block"
+        disabled={!text.trim()}
+        onClick={async () => {
+          const m = text.match(/#[zs]=[^\s]+/);
+          if (!m || !(await readSharedTrip(m[0]))) return setErr('讀不到行程，連結可能不完整。');
+          onClose();
+          location.hash = m[0];
+        }}
+      >
+        讀取行程
+      </button>
+    </Sheet>
   );
 }
 
@@ -586,7 +649,10 @@ function AddWishSheet({ cats, onClose, onAdd }: { cats: string[]; onClose: () =>
 }
 
 function ShareSheet({ trip, onClose }: { trip: Trip; onClose: () => void }) {
-  const url = useMemo(() => shareUrl(trip), [trip]);
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    shareUrl(trip).then(setUrl);
+  }, [trip]);
   const [copied, setCopied] = useState(false);
   const canShare = typeof navigator.share === 'function';
   return (
@@ -597,13 +663,17 @@ function ShareSheet({ trip, onClose }: { trip: Trip; onClose: () => void }) {
       <p className="small muted">
         連結裡就是目前這份行程的內容，之後你再修改，對方不會自動更新，需要重新傳一次連結。
       </p>
+      <p className="small muted">
+        對方如果是 iPhone 而且已經把 App 加到主畫面：請他複製連結，打開主畫面的 App，點「貼上分享連結」。
+      </p>
       {canShare && (
-        <button className="btn primary block" onClick={() => navigator.share({ title: trip.name, url }).catch(() => {})}>
+        <button className="btn primary block" disabled={!url} onClick={() => navigator.share({ title: trip.name, url }).catch(() => {})}>
           傳送連結…
         </button>
       )}
       <button
         className={`btn block ${canShare ? '' : 'primary'}`}
+        disabled={!url}
         onClick={async () => {
           await navigator.clipboard.writeText(url);
           setCopied(true);
