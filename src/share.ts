@@ -8,7 +8,7 @@ type C = {
   n: string;
   d: string;
   l?: string;
-  D: [string, string, [string, string?, string?, string?, number?][]][];
+  D: [string, string, [string, string?, string?, string?, (number | '')?, string?][]][];
   W: [string, string[]][];
   m?: string[];
   e?: [string, number, string, string, string, string[], number?][];
@@ -43,7 +43,9 @@ function pack(t: Trip): C {
     D: t.days.map((d) => [
       d.label,
       d.date ?? '',
-      d.items.map((it) => trim([it.title, it.time, it.meal, it.note, it.wishId ? wishIdx.get(it.wishId) : undefined] as [string, string?, string?, string?, number?])),
+      d.items.map((it) =>
+        trim([it.title, it.time, it.meal, it.note, it.wishId ? wishIdx.get(it.wishId) : undefined, it.place] as [string, string?, string?, string?, (number | '')?, string?]),
+      ),
     ]),
     W,
     m: t.members,
@@ -61,9 +63,10 @@ function unpack(c: C): Trip {
     id: uid(),
     label,
     date: date || undefined,
-    items: items.map(([title, time, meal, note, wi]) => ({
+    items: items.map(([title, time, meal, note, wi, place]) => ({
       id: uid(),
       title,
+      place: place || undefined,
       time: time || undefined,
       meal: (meal || undefined) as Meal | undefined,
       note: note || undefined,

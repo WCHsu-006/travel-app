@@ -1,4 +1,5 @@
 import Papa from 'papaparse';
+import { hangulPart } from './maps';
 import { MEALS, uid, type Day, type Item, type Meal, type Trip, type Wish } from './types';
 
 /** Decode bytes as UTF-8, falling back to Big5 (Excel on Traditional-Chinese Windows). */
@@ -93,7 +94,10 @@ export function parseTripCsv(text: string, name: string, destination = ''): Trip
   for (; r < rows.length && !isSectionHeader(rows, r); r++) {
     dayCols.forEach((col, k) => {
       const v = clean(rows[r][col]);
-      if (v) days[k].items.push({ id: uid(), ...parseItem(v) });
+      if (v) {
+        const it = parseItem(v);
+        days[k].items.push({ id: uid(), ...it, place: hangulPart(it.title) ?? undefined });
+      }
     });
   }
 

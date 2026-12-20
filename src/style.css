@@ -145,3 +145,4 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 
 .tip { margin-top: 14px; line-height: 1.5; }
+.item-place { font-size: 13px; color: var(--ink); margin-top: 3px; opacity: 0.8; word-break: break-all; }

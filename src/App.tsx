@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { decodeCsv, parseTripCsv, tripNameFromFile } from './csv';
-import { googleUrl, naverUrl } from './maps';
+import { hangulPart, mapLinks } from './maps';
 import { downloadJson, isShareHash, readSharedTrip, shareUrl } from './share';
 import { useTrips } from './store';
 import { localCurrencyOf, money, rateOf, summarize, toTwd } from './expenses';
@@ -370,9 +370,10 @@ function TripView({ trip, save, remove }: { trip: Trip; save: (t: Trip) => void;
                         {it.meal && <span className={`tag meal-${MEALS.indexOf(it.meal)}`}>{it.meal}</span>}
                         {it.title}
                       </div>
+                      {it.place && <div className="item-place">📍 {/^https?:/i.test(it.place) ? '地圖連結' : it.place}</div>}
                       {it.note && <div className="item-note">{it.note}</div>}
                     </div>
-                    {!reorder && <MapLinks title={it.title} destination={trip.destination} />}
+                    {!reorder && <MapLinks title={it.title} place={it.place} destination={trip.destination} />}
                   </div>
                   {reorder && (
                     <div className="item-actions">
@@ -400,7 +401,7 @@ function TripView({ trip, save, remove }: { trip: Trip; save: (t: Trip) => void;
           scheduledIn={scheduledIn}
           onSchedule={(w, targetDay) =>
             update((t) => {
-              t.days.find((d) => d.id === targetDay)!.items.push({ id: uid(), title: w.title, wishId: w.id });
+              t.days.find((d) => d.id === targetDay)!.items.push({ id: uid(), title: w.title, place: hangulPart(w.title) ?? undefined, wishId: w.id });
               return t;
             })
           }
@@ -466,13 +467,18 @@ function ItemSheet(props: {
   const [time, setTime] = useState(item?.time ?? '');
   const [meal, setMeal] = useState<Meal | ''>(item?.meal ?? '');
   const [note, setNote] = useState(item?.note ?? '');
+  const [place, setPlace] = useState(item?.place ?? '');
   const [dayId, setDayId] = useState(props.dayId);
 
   return (
     <Sheet title={item ? '編輯行程' : '新增行程'} onClose={onClose}>
       <label>
-        名稱 / 地點
+        名稱
         <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例：南山首爾塔" autoFocus={!item} />
+      </label>
+      <label>
+        地點（地圖按鈕會用這個搜尋）
+        <input value={place} onChange={(e) => setPlace(e.target.value)} placeholder="韓文店名、地址，或貼上 Naver / Google 地圖連結" />
       </label>
       <div className="row2">
         <label>
@@ -508,7 +514,7 @@ function ItemSheet(props: {
         disabled={!title.trim()}
         onClick={() => {
           props.onSave(
-            { ...item, id: item?.id ?? uid(), title: title.trim(), time: time || undefined, meal: meal || undefined, note: note.trim() || undefined },
+            { ...item, id: item?.id ?? uid(), title: title.trim(), place: place.trim() || undefined, time: time || undefined, meal: meal || undefined, note: note.trim() || undefined },
             dayId,
           );
           onClose();
@@ -1034,13 +1040,22 @@ function RateSheet({ trip, onClose, onSave }: { trip: Trip; onClose: () => void;
   );
 }
 
-function MapLinks({ title, destination }: { title: string; destination: string }) {
+function MapLinks({ title, place, destination }: { title: string; place?: string; destination: string }) {
+  const l = mapLinks(title, place, destination);
+  if (l.direct)
+    return (
+      <div className="maps">
+        <a href={l.direct} target="_blank" rel="noreferrer">
+          開啟地圖
+        </a>
+      </div>
+    );
   return (
     <div className="maps">
-      <a href={naverUrl(title, destination)} target="_blank" rel="noreferrer">
+      <a href={l.naver} target="_blank" rel="noreferrer">
         Naver 地圖
       </a>
-      <a href={googleUrl(title, destination)} target="_blank" rel="noreferrer">
+      <a href={l.google} target="_blank" rel="noreferrer">
         Google 地圖
       </a>
     </div>

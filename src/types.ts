@@ -6,6 +6,7 @@ export interface Item {
   time?: string; // "HH:MM"
   meal?: Meal;
   title: string;
+  place?: string; // 店名、地址或地圖連結，地圖按鈕優先用它
   note?: string;
   wishId?: string; // set when scheduled from the backup list
 }

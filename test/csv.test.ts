@@ -63,3 +63,12 @@ describe('summarize', () => {
     expect(s.transfers).toEqual([{ from: 'C', to: 'A', amount: 750 }, { from: 'B', to: 'A', amount: 450 }]);
   });
 });
+
+import { mapLinks } from '../src/maps';
+describe('mapLinks', () => {
+  it('prefers place, then url', () => {
+    expect(mapLinks('明洞 某店', '명동교자 본점', '首爾').naver).toContain(encodeURIComponent('명동교자 본점'));
+    expect(mapLinks('南山首爾塔', undefined, '首爾').google).toContain(encodeURIComponent('南山首爾塔 首爾'));
+    expect(mapLinks('x', 'https://naver.me/abc', '首爾').direct).toBe('https://naver.me/abc');
+  });
+});
