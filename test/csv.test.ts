@@ -10,10 +10,35 @@ describe('parseItem', () => {
   });
 });
 
+describe('sample csv', () => {
+  const csv = [
+    '飯店 Hotel A,,',
+    'DAY1,DAY2,DAY3',
+    '2026.12.22,2026.12.23,2026.12.24',
+    'Tue,Wed,Thu',
+    '15:50抵達機場,早餐: 咖啡店,景點 C',
+    ',,',
+    '晚餐: 烤肉 (已預約-17:00),,',
+    ',,',
+    '美食,美食,美食',
+    '明洞 烤肉,安國 麵包,',
+    ',,',
+    '逛街,聖誕限定,',
+    '聖水洞,市集,',
+  ].join('\n');
+  it('separates schedule from backups', () => {
+    const t = parseTripCsv(csv, 'x');
+    expect(t.lodging).toBe('飯店 Hotel A');
+    expect(t.days.map((d) => d.items.length)).toEqual([2, 1, 1]);
+    expect(t.days[0].items[1]).toMatchObject({ meal: '晚餐', time: '17:00', title: '烤肉' });
+    expect(t.wishes.map((w) => `${w.category}:${w.title}`)).toEqual(['美食:明洞 烤肉', '美食:安國 麵包', '逛街:聖水洞', '聖誕限定:市集']);
+  });
+});
+
 const f = 'test/seoul.csv';
 describe.runIf(existsSync(f))('seoul csv', () => {
-  const trip = parseTripCsv(decodeCsv(new Uint8Array(readFileSync(f))), 'x');
   it('reads days and backups', () => {
+    const trip = parseTripCsv(decodeCsv(new Uint8Array(readFileSync(f))), 'x');
     console.log(JSON.stringify({ lodging: trip.lodging, days: trip.days.map((d) => [d.label, d.date, d.items.map((i) => [i.time, i.meal, i.title, i.note, !!i.wishId].filter(Boolean).join('|'))]), wishes: trip.wishes.map((w) => w.category + ':' + w.title) }, null, 1));
     expect(trip.days).toHaveLength(5);
     expect(trip.days[0].date).toBe('2026-12-22');
